@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
+import {
+  CONNECTION_MODES,
+  getDefaultMode,
+  getServerUrl,
+} from "./config";
 import "./App.css";
 
 
@@ -41,6 +46,10 @@ function App() {
   const [gameMode, setGameMode] = useState("lobby");
   const [opponentConnected, setOpponentConnected] = useState(false);
 
+  // LAN vs online connection mode (see src/config.js)
+  const [connectionMode, setConnectionMode] = useState(getDefaultMode);
+  const [isConnected, setIsConnected] = useState(false);
+
   const socketRef = useRef(null);
   const roundNumberRef = useRef(null);
   const timeUpSentRef = useRef(false);
@@ -57,6 +66,7 @@ function App() {
 
   // Timer states
   const [selectedTime, setSelectedTime] = useState(2);
+  const selectedTimeRef = useRef(selectedTime);
   const [timeLeft, setTimeLeft] = useState(120);
   const [gameStarted, setGameStarted] = useState(false);
 
@@ -87,18 +97,32 @@ function App() {
   const formattedTime =
     `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 
-  // Socket connection
+  // Server URL for the selected connection mode
+  const serverUrl = getServerUrl(connectionMode);
+
+  // Socket connection — re-created whenever the connection mode changes
   useEffect(() => {
-    const socket = io(`http://${window.location.hostname}:3000`);
+    const socket = serverUrl
+      ? io(serverUrl)
+      : null;
 
     socketRef.current = socket;
+    setIsConnected(false);
+
+    if (!socket) return;
 
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
+      setIsConnected(true);
+    });
+
+    socket.on("disconnect", () => {
+      setIsConnected(false);
     });
 
     socket.on("connect_error", (error) => {
       console.error("Connection error:", error.message);
+      setIsConnected(false);
     });
 
     // Room created or joined
@@ -160,7 +184,7 @@ function App() {
       setRoundFinished(false);
       setRoundWinner(null);
       setTimeUp(false);
-      setTimeLeft(selectedTime * 60);
+      setTimeLeft(selectedTimeRef.current * 60);
 
       roundNumberRef.current = null;
     });
@@ -173,8 +197,9 @@ function App() {
     return () => {
       socket.disconnect();
       socketRef.current = null;
+      setIsConnected(false);
     };
-  }, [selectedTime]);
+  }, [serverUrl]);
 
   // Create room
   function createRoom() {
@@ -270,6 +295,7 @@ function App() {
     if (gameMode !== "lobby") return;
 
     setSelectedTime(minute);
+    selectedTimeRef.current = minute;
     setTimeLeft(minute * 60);
   }
 
@@ -288,6 +314,43 @@ function App() {
             value={roomName}
             onChange={(e) => setRoomName(e.target.value)}
           />
+
+          {/* CONNECTION MODE */}
+          <div className="time-settings">
+            <h3>Connection Mode</h3>
+
+            <div className="time-options">
+              <button
+                className={
+                  connectionMode === CONNECTION_MODES.LAN
+                    ? "active-time"
+                    : ""
+                }
+                onClick={() => setConnectionMode(CONNECTION_MODES.LAN)}
+              >
+                Local Network
+              </button>
+
+              <button
+                className={
+                  connectionMode === CONNECTION_MODES.ONLINE
+                    ? "active-time"
+                    : ""
+                }
+                onClick={() => setConnectionMode(CONNECTION_MODES.ONLINE)}
+              >
+                Online
+              </button>
+            </div>
+
+            <p className="connection-status">
+              {serverUrl
+                ? isConnected
+                  ? `Connected to ${serverUrl}`
+                  : `Connecting to ${serverUrl}...`
+                : "Online server is not configured. Set VITE_SERVER_URL."}
+            </p>
+          </div>
 
           <div className="time-settings">
             <h3>Choose Game Time</h3>

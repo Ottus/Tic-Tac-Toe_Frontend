@@ -42,6 +42,12 @@ body {
   color: #dce5f5;
 }
 
+.connection-status {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #8892a6;
+}
+
 .time-options {
   display: flex;
   justify-content: center;
