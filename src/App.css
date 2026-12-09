@@ -241,45 +241,6 @@ body {
   cursor: not-allowed;
 }
 
-
-.player-settings {
-  margin: 20px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.player-settings input {
-  padding: 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  font-size: 16px;
-  outline: none;
-}
-
-.player-settings input:focus {
-  border-color: #4caf50;
-}
-
-.player-settings {
-  margin: 20px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.player-settings input {
-  padding: 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  font-size: 16px;
-  outline: none;
-}
-
-.player-settings input:focus {
-  border-color: #4caf50;
-}
-
 .restart:disabled {
   opacity: 0.5;
   cursor: not-allowed;

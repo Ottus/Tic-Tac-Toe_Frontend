@@ -16,7 +16,7 @@ export function getLanServerUrl() {
 // environment (Netlify env vars, or .env.production for local builds) to the
 // deployed server.js URL, e.g. https://your-server.onrender.com
 export function getOnlineServerUrl() {
-  return import.meta.env.VITE_SERVER_URL || "";
+  return (import.meta.env.VITE_SERVER_URL || "").trim().replace(/\/+$/, "");
 }
 
 export function getServerUrl(mode) {

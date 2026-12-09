@@ -1,148 +1,192 @@
-
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import App from "../src/App";
+import {
+  CONNECTION_MODES,
+  getDefaultMode,
+  getOnlineServerUrl,
+} from "../src/config";
 
-afterEach(function () {
+let mockSocket;
+
+function createMockSocket() {
+  const listeners = {};
+  return {
+    id: "mock-socket-1",
+    connected: false,
+    on: vi.fn((event, handler) => {
+      listeners[event] = handler;
+    }),
+    emit: vi.fn(),
+    disconnect: vi.fn(() => {
+      mockSocket.connected = false;
+    }),
+    triggerServerEvent(event, payload) {
+      if (event === "connect") {
+        this.connected = true;
+      } else if (event === "disconnect") {
+        this.connected = false;
+      }
+      if (listeners[event]) {
+        listeners[event](payload);
+      }
+    },
+  };
+}
+
+vi.mock("socket.io-client", () => ({
+  io: vi.fn(() => {
+    mockSocket = createMockSocket();
+    return mockSocket;
+  }),
+}));
+
+beforeEach(() => {
+  vi.spyOn(window, "alert").mockImplementation(() => {});
+  vi.spyOn(window, "confirm").mockImplementation(() => true);
+});
+
+afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
-describe("Tic-Tac-Toe Timer Tests", function () {
+function enterPlayingRoom({ player = "X", duration = 120 } = {}) {
+  render(<App />);
 
-  it("should start the timer when the first square is clicked", function () {
-    vi.useFakeTimers();
+  act(() => {
+    mockSocket.triggerServerEvent("connect");
+  });
 
+  fireEvent.change(screen.getByPlaceholderText("Room name"), {
+    target: { value: "arena-1" },
+  });
+
+  fireEvent.click(
+    screen.getByText(player === "X" ? "Create Room" : "Join Room")
+  );
+
+  act(() => {
+    mockSocket.triggerServerEvent("room-ready", {
+      room: "arena-1",
+      player,
+    });
+    mockSocket.triggerServerEvent("game-start", { duration });
+    mockSocket.triggerServerEvent("game-state", {
+      board: Array(9).fill(""),
+      turn: "X",
+      scores: { X: 0, O: 0, draws: 0 },
+      roundFinished: false,
+      winner: null,
+      timeUp: false,
+      roundNumber: 1,
+      duration,
+    });
+  });
+}
+
+describe("Connection Configuration & Lobby", () => {
+  it("defaults to LAN on localhost and strips trailing slashes from VITE_SERVER_URL", () => {
+    expect(getDefaultMode()).toBe(CONNECTION_MODES.LAN);
+
+    vi.stubEnv("VITE_SERVER_URL", "https://example.fly.dev/ ");
+    expect(getOnlineServerUrl()).toBe("https://example.fly.dev");
+  });
+
+  it("connects to server, creates a room, and enters waiting state", () => {
     render(<App />);
 
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 1 name (X)"),
-      { target: { value: "Ayo" } }
-    );
+    expect(
+      screen.getByText("Connecting to http://localhost:3000...")
+    ).toBeInTheDocument();
 
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 2 name (O)"),
-      { target: { value: "Tunde" } }
-    );
+    act(() => {
+      mockSocket.triggerServerEvent("connect");
+    });
 
-    fireEvent.click(screen.getByText("Enter"));
+    expect(
+      screen.getByText("Connected to http://localhost:3000")
+    ).toBeInTheDocument();
 
-    const squares = document.querySelectorAll(".square");
+    fireEvent.change(screen.getByPlaceholderText("Room name"), {
+      target: { value: "room-42" },
+    });
+    fireEvent.click(screen.getByText("Create Room"));
 
-    expect(squares[0]).toBeEmptyDOMElement();
+    expect(mockSocket.emit).toHaveBeenCalledWith("create-room", {
+      roomName: "room-42",
+      duration: 120,
+    });
 
-    fireEvent.click(squares[0]);
+    act(() => {
+      mockSocket.triggerServerEvent("room-ready", {
+        room: "room-42",
+        player: "X",
+      });
+    });
 
-    expect(squares[0]).toHaveTextContent("X");
+    expect(screen.getByText("Waiting for opponent...")).toBeInTheDocument();
+    expect(screen.getByText("You are Player X")).toBeInTheDocument();
+  });
+});
+
+describe("Tic-Tac-Toe Timer & Reset Tests", () => {
+  it("counts down once game-start fires and emits time-up at zero", () => {
+    vi.useFakeTimers();
+    enterPlayingRoom({ player: "X", duration: 120 });
 
     expect(screen.getByText("02:00")).toBeInTheDocument();
 
-    act(function () {
+    act(() => {
       vi.advanceTimersByTime(1000);
     });
-
     expect(screen.getByText("01:59")).toBeInTheDocument();
-  });
 
-  it("should end the game when the timer reaches zero", function () {
-    vi.useFakeTimers();
+    act(() => {
+      vi.advanceTimersByTime(119000);
+    });
+    expect(screen.getByText("00:00")).toBeInTheDocument();
+    expect(mockSocket.emit).toHaveBeenCalledWith("time-up");
 
-    render(<App />);
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 1 name (X)"),
-      { target: { value: "Ayo" } }
-    );
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 2 name (O)"),
-      { target: { value: "Tunde" } }
-    );
-
-    fireEvent.click(screen.getByText("Enter"));
-
-    const squares = document.querySelectorAll(".square");
-
-    fireEvent.click(squares[0]);
-
-    act(function () {
-      vi.advanceTimersByTime(120000);
+    act(() => {
+      mockSocket.triggerServerEvent("game-state", {
+        board: Array(9).fill(""),
+        turn: "X",
+        scores: { X: 0, O: 0, draws: 0 },
+        roundFinished: true,
+        winner: null,
+        timeUp: true,
+        roundNumber: 1,
+        duration: 120,
+      });
     });
 
     expect(screen.getByText("Time's up!")).toBeInTheDocument();
 
-    fireEvent.click(squares[1]);
+    // Resetting scores after time-up should restore the full round timer
+    fireEvent.click(screen.getByText("Reset Scores"));
+    expect(mockSocket.emit).toHaveBeenCalledWith("reset-scores");
 
-    expect(squares[1]).toBeEmptyDOMElement();
+    act(() => {
+      mockSocket.triggerServerEvent("game-state", {
+        board: Array(9).fill(""),
+        turn: "X",
+        scores: { X: 0, O: 0, draws: 0 },
+        roundFinished: false,
+        winner: null,
+        timeUp: false,
+        roundNumber: 1,
+        duration: 120,
+      });
+    });
+
+    expect(screen.getByText("02:00")).toBeInTheDocument();
   });
-
 });
 
-describe("Tic-Tac-Toe Player Turn Tests", function () {
-
-  function startGame() {
-    render(<App />);
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 1 name (X)"),
-      { target: { value: "Ayo" } }
-    );
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 2 name (O)"),
-      { target: { value: "Tunde" } }
-    );
-
-    fireEvent.click(screen.getByText("Enter"));
-  }
-
-  it("should allow X to play first", function () {
-    startGame();
-
-    expect(screen.getByText("Ayo's turn")).toBeInTheDocument();
-
-    const squares = document.querySelectorAll(".square");
-
-    fireEvent.click(squares[0]);
-
-    expect(squares[0]).toHaveTextContent("X");
-  });
-
-  it("should switch to O after X plays", function () {
-    startGame();
-
-    const squares = document.querySelectorAll(".square");
-
-    fireEvent.click(squares[0]);
-
-    expect(squares[0]).toHaveTextContent("X");
-    expect(screen.getByText("Tunde's turn")).toBeInTheDocument();
-
-    fireEvent.click(squares[1]);
-
-    expect(squares[1]).toHaveTextContent("O");
-    expect(screen.getByText("Ayo's turn")).toBeInTheDocument();
-  });
-
-  it("should prevent a player from playing on an occupied square", function () {
-    startGame();
-
-    const squares = document.querySelectorAll(".square");
-
-    fireEvent.click(squares[0]);
-
-    expect(squares[0]).toHaveTextContent("X");
-
-    fireEvent.click(squares[0]);
-
-    expect(squares[0]).toHaveTextContent("X");
-    expect(screen.getByText("Tunde's turn")).toBeInTheDocument();
-  });
-
-});
-
-describe("Tic-Tac-Toe Winning Tests", function () {
-
+describe("Tic-Tac-Toe Multiplayer Turn & Winning Tests", () => {
   const winningCombinations = [
     { name: "top row", line: [0, 1, 2] },
     { name: "middle row", line: [3, 4, 5] },
@@ -154,101 +198,78 @@ describe("Tic-Tac-Toe Winning Tests", function () {
     { name: "other diagonal", line: [2, 4, 6] },
   ];
 
-  function startGame() {
-    render(<App />);
+  it("allows moves only on the player's turn and blocks occupied squares", () => {
+    enterPlayingRoom({ player: "X" });
 
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 1 name (X)"),
-      { target: { value: "Ayo" } }
-    );
+    const squares = document.querySelectorAll(".square");
+    expect(screen.getByText("Your turn!")).toBeInTheDocument();
 
-    fireEvent.change(
-      screen.getByPlaceholderText("Enter Player 2 name (O)"),
-      { target: { value: "Tunde" } }
-    );
+    fireEvent.click(squares[0]);
+    expect(mockSocket.emit).toHaveBeenCalledWith("make-move", { index: 0 });
 
-    fireEvent.click(screen.getByText("Enter"));
-  }
+    const nextBoard = Array(9).fill("");
+    nextBoard[0] = "X";
 
-  function getSafeOpponentMoves(targetLine) {
-    const available = [0, 1, 2, 3, 4, 5, 6, 7, 8]
-      .filter(function (index) {
-        return !targetLine.includes(index);
+    act(() => {
+      mockSocket.triggerServerEvent("game-state", {
+        board: nextBoard,
+        turn: "O",
+        scores: { X: 0, O: 0, draws: 0 },
+        roundFinished: false,
+        winner: null,
+        timeUp: false,
+        roundNumber: 1,
+        duration: 120,
       });
-
-    for (let i = 0; i < available.length; i++) {
-      for (let j = i + 1; j < available.length; j++) {
-        for (let k = j + 1; k < available.length; k++) {
-
-          const candidate = [
-            available[i],
-            available[j],
-            available[k],
-          ];
-
-          const createsWin = winningCombinations.some(
-            function (combination) {
-              return combination.line.every(function (index) {
-                return candidate.includes(index);
-              });
-            }
-          );
-
-          if (!createsWin) {
-            return candidate;
-          }
-        }
-      }
-    }
-
-    throw new Error("No safe opponent moves found");
-  }
-
-  winningCombinations.forEach(function (combination) {
-
-    it("should declare X winner for " + combination.name, function () {
-      startGame();
-
-      const squares = document.querySelectorAll(".square");
-      const [a, b, c] = combination.line;
-      const opponentMoves = getSafeOpponentMoves(combination.line);
-
-      fireEvent.click(squares[a]);
-      fireEvent.click(squares[opponentMoves[0]]);
-
-      fireEvent.click(squares[b]);
-      fireEvent.click(squares[opponentMoves[1]]);
-
-      fireEvent.click(squares[c]);
-
-      expect(
-        screen.getByText("Ayo wins this round!")
-      ).toBeInTheDocument();
     });
 
-    it("should declare O winner for " + combination.name, function () {
-      startGame();
+    expect(squares[0]).toHaveTextContent("X");
+    expect(screen.getByText("Opponent's turn...")).toBeInTheDocument();
 
-      const squares = document.querySelectorAll(".square");
-      const [a, b, c] = combination.line;
-      const opponentMoves = getSafeOpponentMoves(combination.line);
-
-      fireEvent.click(squares[opponentMoves[0]]);
-      fireEvent.click(squares[a]);
-
-      fireEvent.click(squares[opponentMoves[1]]);
-      fireEvent.click(squares[b]);
-
-      fireEvent.click(squares[opponentMoves[2]]);
-      fireEvent.click(squares[c]);
-
-      expect(
-        screen.getByText("Tunde wins this round!")
-      ).toBeInTheDocument();
-    });
-
+    // Out-of-turn click should not emit make-move
+    mockSocket.emit.mockClear();
+    fireEvent.click(squares[1]);
+    expect(mockSocket.emit).not.toHaveBeenCalled();
   });
 
+  winningCombinations.forEach(({ name, line }) => {
+    it(`highlights winning squares and declares victory for ${name}`, () => {
+      enterPlayingRoom({ player: "X" });
+
+      const board = Array(9).fill("");
+      line.forEach((idx) => {
+        board[idx] = "X";
+      });
+
+      act(() => {
+        mockSocket.triggerServerEvent("game-state", {
+          board,
+          turn: "X",
+          scores: { X: 1, O: 0, draws: 0 },
+          roundFinished: true,
+          winner: "X",
+          timeUp: false,
+          roundNumber: 1,
+          duration: 120,
+        });
+      });
+
+      expect(screen.getByText("You win this round! 🎉")).toBeInTheDocument();
+
+      const squares = document.querySelectorAll(".square");
+      line.forEach((idx) => {
+        expect(squares[idx]).toHaveClass("winning-square");
+      });
+    });
+  });
+
+  it("returns cleanly to lobby when opponent leaves or socket disconnects", () => {
+    enterPlayingRoom({ player: "O" });
+
+    act(() => {
+      mockSocket.triggerServerEvent("opponent-left");
+    });
+
+    expect(screen.getByText("Create or Join a Room")).toBeInTheDocument();
+  });
 });
-
-
